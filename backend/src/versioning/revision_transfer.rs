@@ -1,6 +1,7 @@
 use crate::text_enum::text_enum;
 use crate::workspace::{
-    guess_content_type, is_document_text_path, sanitize_project_path, ProjectFileKind,
+    guess_content_type, is_document_text_path, sanitize_project_path, ProjectEntryPoint,
+    ProjectFileKind,
 };
 use git2::{Commit, Oid, Repository, TreeWalkMode, TreeWalkResult};
 use std::collections::{HashMap, HashSet};
@@ -543,10 +544,43 @@ fn clean_transfer_paths(paths: Vec<String>) -> Result<Vec<String>, RevisionTrans
     Ok(clean_paths)
 }
 
+fn revision_entry_path(
+    manifest: &CommitManifest,
+    message: &str,
+    live: &ProjectEntryPoint,
+) -> String {
+    // The entry can be unchanged and therefore absent from a delta.
+    let valid = |path: &str| {
+        live.project_type.accepts_entry_file_path(path)
+            && manifest
+                .files
+                .get(path)
+                .is_some_and(|meta| matches!(meta.kind, CommitPathKind::Document))
+    };
+    if let Some(path) =
+        super::revision_history::revision_entry_file(message).filter(|path| valid(path))
+    {
+        return path;
+    }
+    // Older snapshots and external Git commits may have no usable trailer.
+    if valid(&live.entry_file_path) {
+        return live.entry_file_path.clone();
+    }
+    let documents = manifest
+        .files
+        .keys()
+        .filter(|path| valid(path))
+        .cloned()
+        .collect::<Vec<_>>();
+    live.project_type
+        .choose_entry_file_path(&live.entry_file_path, &documents)
+        .unwrap_or_default()
+}
+
 fn materialize_revision_transfer(
     repository_path: &str,
     revision_id: String,
-    entry_file_path: String,
+    entry_point: &ProjectEntryPoint,
     prepared: PreparedRevisionTransfer,
     selected: RevisionTransferCandidate,
 ) -> Result<RevisionTransfer, RevisionTransferError> {
@@ -608,7 +642,11 @@ fn materialize_revision_transfer(
     };
     Ok(RevisionTransfer {
         revision_id,
-        entry_file_path,
+        entry_file_path: revision_entry_path(
+            &prepared.target_manifest,
+            target_commit.message().unwrap_or_default(),
+            entry_point,
+        ),
         transfer_mode,
         base_anchor,
         base_revision_id,
@@ -623,7 +661,7 @@ fn materialize_revision_transfer(
 pub(crate) fn materialize_best_revision_transfer(
     repository_path: &str,
     revision_id: String,
-    entry_file_path: String,
+    entry_point: &ProjectEntryPoint,
     mut prepared: PreparedRevisionTransfer,
 ) -> Result<RevisionTransfer, RevisionTransferError> {
     let selected = select_transfer_candidate(
@@ -633,7 +671,7 @@ pub(crate) fn materialize_best_revision_transfer(
     materialize_revision_transfer(
         repository_path,
         revision_id,
-        entry_file_path,
+        entry_point,
         prepared,
         selected,
     )
@@ -655,6 +693,32 @@ mod tests {
             )]),
             directories: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn revision_entry_uses_the_target_tree_and_preserves_legacy_choices() {
+        let mut manifest = document_manifest("main.typ");
+        manifest.files.extend(document_manifest("slides.typ").files);
+        manifest.files.extend(document_manifest("other.tex").files);
+        let mut live = ProjectEntryPoint {
+            project_type: crate::workspace::ProjectType::Typst,
+            entry_file_path: "slides.typ".into(),
+        };
+        let snapshot = "Snapshot\n\nTOSS-Entry-File: \"main.typ\"";
+        assert_eq!(revision_entry_path(&manifest, snapshot, &live), "main.typ");
+        for message in [
+            "Old snapshot",
+            "External\n\nTOSS-Entry-File: invalid",
+            "External\n\nTOSS-Entry-File: \"other.tex\"",
+            "External\n\nTOSS-Entry-File: \"missing.typ\"",
+        ] {
+            assert_eq!(revision_entry_path(&manifest, message, &live), "slides.typ");
+        }
+        live.entry_file_path = "later.typ".into();
+        assert_eq!(
+            revision_entry_path(&manifest, "Old snapshot", &live),
+            "main.typ"
+        );
     }
 
     fn prepared_with_live_base(path: &str) -> PreparedRevisionTransfer {

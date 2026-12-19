@@ -298,7 +298,7 @@ impl<'a> ReceivePackSession<'a> {
             }
             failure => PushReject::internal_after_workspace_change(failure.to_string()),
         })?;
-        let materialized_workspace_version = sync_project_documents_to_repo(
+        let workspace = sync_project_documents_to_repo(
             &self.state.db,
             self.state.storage.as_ref(),
             self.project_id,
@@ -310,7 +310,7 @@ impl<'a> ReceivePackSession<'a> {
         crate::versioning::record_receive_pack_sync(
             &self.state.db,
             self.project_id,
-            materialized_workspace_version,
+            workspace.version,
             !is_clean,
             is_clean,
         )
@@ -523,7 +523,7 @@ impl<'a> ReceivePackSession<'a> {
                 source,
             })
         } else {
-            let materialized_workspace_version = sync_project_documents_to_repo(
+            let workspace = sync_project_documents_to_repo(
                 &self.state.db,
                 self.state.storage.as_ref(),
                 self.project_id,
@@ -539,7 +539,7 @@ impl<'a> ReceivePackSession<'a> {
             crate::versioning::record_receive_pack_sync(
                 &self.state.db,
                 self.project_id,
-                materialized_workspace_version,
+                workspace.version,
                 false,
                 true,
             )

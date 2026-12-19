@@ -56,6 +56,14 @@ The revision list walks Git history. Opening a revision reads its tree into a
 read-only transfer artifact. Nearby revisions may use an anchor/delta transfer;
 the result is still a projection of Git trees, not a second history store.
 
+Server-created commits record the entry document from the materialized
+snapshot in a Git trailer such as `TOSS-Entry-File: "slides.typ"`. JSON
+quoting preserves spaces and Unicode. Versioning checks this hint against
+the project type and complete target tree, even for a delta. For older or
+external commits without a usable hint, it keeps the current entry if present
+and otherwise applies the Workspace entry selection rules to that tree.
+This metadata carries no authority over project access or live settings.
+
 Text and binary entries are kept distinct at the Workspace/Versioning boundary.
 Git bytes never masquerade as object-store records, and Workspace callers do
 not interpret repository internals.
