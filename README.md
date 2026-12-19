@@ -176,6 +176,49 @@ CORE_API_PORT=8080 \
 cargo run --locked
 ```
 
+## Rebuild a Typst revision offline
+
+With the Web dependencies installed, sync the local runtime once. Use a
+trusted, complete Git clone of a project you can read. Run from the TOSS root
+with Node 24 and recent Git.
+
+```bash
+npm --prefix web run sync:typst-assets
+node web/scripts/typst-export.mjs prepare ../project HEAD ../candidate
+node web/scripts/typst-export.mjs verify ../candidate
+```
+
+`prepare` reads committed files at the selected revision, including binary
+assets, and fixes the compilation clock to the commit time in UTC. For
+older commits without a recorded entry, add `--entry path/to/main.typ`.
+An explicit entry overrides the trailer and is recorded in the manifest.
+Only regular files are supported (up to 4,096 files and 32 MiB in total).
+
+The compiler has no package download fallback. To allow packages, pass
+`--catalog DIR` pointing to a trusted schema 2 Typst catalog containing
+only packages you may redistribute (up to 64 MiB of archives). The export
+includes only packages actually resolved, including transitive imports.
+Missing imports report their version. The manifest identifies the compiler
+and ordered font set by digest. Keep the matching TOSS runtime and fonts
+available separately. If you supplied additional fonts, pass the same font
+catalog to `verify` and `approve`. Both use only the exported packages.
+
+Review `edition.pdf`, the full `project/` tree, any `packages/` and
+`manifest.json` before sharing. Even unused source files are included.
+Keep the printed manifest SHA-256 separately. To produce a fresh copy of
+the reviewed files, replace `REVIEWED_SHA256` with that full digest.
+
+```bash
+node web/scripts/typst-export.mjs approve ../candidate REVIEWED_SHA256 ../approved
+```
+
+Both checks inventory the files and rebuild the PDF byte for byte. Approval
+also requires the expected manifest digest and writes only the verified
+bytes to a new directory. This local check establishes reproducibility.
+It does not authenticate a reviewer, prove Git provenance independently,
+or publish anything to the server. Use trusted inputs and an isolated
+environment for unfamiliar projects.
+
 ## Validation
 
 ```bash
@@ -189,6 +232,7 @@ cargo test --locked
 cd ../web
 npm test
 npm run build
+node --test scripts/typst-export.test.mjs
 
 cd ..
 node scripts/check-latex-worker-contract.mjs

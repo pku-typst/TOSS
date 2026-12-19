@@ -16,6 +16,7 @@ echo "[ci:web] unit tests + production build"
 (cd web && npm test)
 (cd web && npm run build)
 (cd web && TOSS_CONFIG="../distributions/community/toss.json" npm run check:typst-runtime)
+node --test web/scripts/typst-export.test.mjs
 test -d web/dist/busytex
 if ! find web/dist/assets -maxdepth 1 -type f -name 'latex.worker-*' -print -quit | grep -q .; then
   echo "[ci:web] Community build is missing its LaTeX worker" >&2
