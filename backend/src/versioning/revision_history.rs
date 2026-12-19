@@ -111,6 +111,23 @@ fn revision_commit_time(commit: &Commit<'_>) -> DateTime<Utc> {
     DateTime::<Utc>::from_timestamp(seconds, 0).unwrap_or_else(Utc::now)
 }
 
+const ENTRY_TRAILER: &str = "TOSS-Entry-File";
+
+pub(super) fn entry_file_trailer(path: &str) -> String {
+    format!(
+        "{ENTRY_TRAILER}: {}",
+        serde_json::Value::String(path.to_owned())
+    )
+}
+
+pub(super) fn revision_entry_file(message: &str) -> Option<String> {
+    let trailers = git2::message_trailers_strs(message).ok()?;
+    trailers
+        .iter()
+        .rfind(|(key, _)| *key == ENTRY_TRAILER)
+        .and_then(|(_, value)| serde_json::from_str(value).ok())
+}
+
 fn parse_co_authors(message: &str) -> Vec<(String, String)> {
     let mut authors = Vec::new();
     for line in message.lines() {
@@ -288,15 +305,14 @@ pub(crate) async fn create_revision(
         .map_err(|source| CreateRevisionError::RepositoryInitialization { project_id, source })?;
     checkout_branch(&config.local_path, &config.default_branch)
         .map_err(|source| CreateRevisionError::Git { project_id, source })?;
-    let materialized_workspace_version =
-        sync_project_documents_to_repo(db, storage, project_id, &config.local_path)
-            .await
-            .map_err(|source| match source {
-                MaterializeWorkspaceError::ProjectNotFound { .. } => {
-                    CreateRevisionError::ProjectNotFound { project_id }
-                }
-                source => CreateRevisionError::Materialization { project_id, source },
-            })?;
+    let workspace = sync_project_documents_to_repo(db, storage, project_id, &config.local_path)
+        .await
+        .map_err(|source| match source {
+            MaterializeWorkspaceError::ProjectNotFound { .. } => {
+                CreateRevisionError::ProjectNotFound { project_id }
+            }
+            source => CreateRevisionError::Materialization { project_id, source },
+        })?;
 
     let fallback_email_domain = &distribution.git.fallback_email_domain;
     let actor_fallback_email = format!("owner@{fallback_email_domain}");
@@ -362,6 +378,9 @@ pub(crate) async fn create_revision(
     for display_name in guest_names {
         trailers.push(GitIdentity::guest(&display_name, fallback_email_domain).coauthor_trailer());
     }
+    if let Some(path) = &workspace.entry_file_path {
+        trailers.push(entry_file_trailer(path));
+    }
     let message = if trailers.is_empty() {
         summary.clone()
     } else {
@@ -375,14 +394,13 @@ pub(crate) async fn create_revision(
             None => commit_allow_empty(&config.local_path, &message, &actor_identity, &committer)
                 .map_err(|source| CreateRevisionError::Git { project_id, source })?,
         };
-    let completion =
-        complete_materialized_workspace_sync(db, project_id, materialized_workspace_version)
-            .await
-            .map_err(|source| CreateRevisionError::Persistence {
-                stage: CreateRevisionPersistenceStage::CompleteWorkspaceSync,
-                project_id,
-                source,
-            })?;
+    let completion = complete_materialized_workspace_sync(db, project_id, workspace.version)
+        .await
+        .map_err(|source| CreateRevisionError::Persistence {
+            stage: CreateRevisionPersistenceStage::CompleteWorkspaceSync,
+            project_id,
+            source,
+        })?;
     if completion == MaterializedWorkspaceCompletion::ProjectNotFound {
         return Err(CreateRevisionError::ProjectNotFound { project_id });
     }
@@ -408,7 +426,15 @@ pub(crate) async fn create_revision(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_co_authors;
+    use super::{entry_file_trailer, parse_co_authors, revision_entry_file};
+
+    #[test]
+    fn entry_file_trailer_round_trips_non_ascii_paths() {
+        let path = "dossier/Édition de mars.typ";
+        let message = format!("Snapshot\n\n{}", entry_file_trailer(path));
+        assert_eq!(revision_entry_file(&message).as_deref(), Some(path));
+        assert_eq!(revision_entry_file("Snapshot before entry metadata"), None);
+    }
 
     #[test]
     fn co_author_parser_ignores_malformed_lines() {

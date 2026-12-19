@@ -114,13 +114,8 @@ pub(crate) async fn revision_documents(
         }
     }
 
-    materialize_best_revision_transfer(
-        &config.local_path,
-        revision_id,
-        entry_point.entry_file_path,
-        prepared,
-    )
-    .map_err(|source| RevisionDocumentsError::Transfer { project_id, source })
+    materialize_best_revision_transfer(&config.local_path, revision_id, &entry_point, prepared)
+        .map_err(|source| RevisionDocumentsError::Transfer { project_id, source })
 }
 
 async fn load_live_revision_paths(

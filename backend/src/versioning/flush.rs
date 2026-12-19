@@ -89,17 +89,13 @@ pub(crate) async fn flush_pending_server_commit(
     })?;
     checkout_branch(&repository.local_path, &repository.default_branch)
         .map_err(|source| FlushPendingServerCommitError::Git { project_id, source })?;
-    let materialized_workspace_version =
-        sync_project_documents_to_repo(db, storage, project_id, &repository.local_path)
-            .await
-            .map_err(|source| FlushPendingServerCommitError::Materialization {
-                project_id,
-                source,
-            })?;
+    let workspace = sync_project_documents_to_repo(db, storage, project_id, &repository.local_path)
+        .await
+        .map_err(|source| FlushPendingServerCommitError::Materialization { project_id, source })?;
     if worktree_is_clean(&repository.local_path)
         .map_err(|source| FlushPendingServerCommitError::Git { project_id, source })?
     {
-        super::complete_materialized_workspace_sync(db, project_id, materialized_workspace_version)
+        super::complete_materialized_workspace_sync(db, project_id, workspace.version)
             .await
             .map_err(|source| FlushPendingServerCommitError::Persistence {
                 stage: FlushPersistenceStage::CompleteWorkspaceSync,
@@ -124,6 +120,9 @@ pub(crate) async fn flush_pending_server_commit(
     if let Some(version) = workspace_version {
         message_trailers.push(format!("Workspace-Version: {version}"));
     }
+    if let Some(path) = &workspace.entry_file_path {
+        message_trailers.push(super::revision_history::entry_file_trailer(path));
+    }
     let subject = summary
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -135,7 +134,7 @@ pub(crate) async fn flush_pending_server_commit(
     };
     commit_staged_if_changed(&repository.local_path, &message, &commit_author, &committer)
         .map_err(|source| FlushPendingServerCommitError::Git { project_id, source })?;
-    super::complete_materialized_workspace_sync(db, project_id, materialized_workspace_version)
+    super::complete_materialized_workspace_sync(db, project_id, workspace.version)
         .await
         .map_err(|source| FlushPendingServerCommitError::Persistence {
             stage: FlushPersistenceStage::CompleteWorkspaceSync,

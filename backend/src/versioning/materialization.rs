@@ -102,17 +102,28 @@ pub(crate) enum RepositoryImportError {
     },
 }
 
+pub(crate) struct MaterializedWorkspace {
+    pub version: i64,
+    pub entry_file_path: Option<String>,
+}
+
 pub(crate) async fn sync_project_documents_to_repo(
     db: &PgPool,
     storage: Option<&ObjectStorage>,
     project_id: Uuid,
     repo_path: &str,
-) -> Result<i64, MaterializeWorkspaceError> {
+) -> Result<MaterializedWorkspace, MaterializeWorkspaceError> {
     let snapshot = workspace::load_project_content_snapshot(db, project_id)
         .await
         .map_err(|source| MaterializeWorkspaceError::Persistence { project_id, source })?
         .ok_or(MaterializeWorkspaceError::ProjectNotFound { project_id })?;
-    let materialized_workspace_version = snapshot.workspace_version;
+    let workspace = MaterializedWorkspace {
+        version: snapshot.workspace_version,
+        entry_file_path: snapshot
+            .documents
+            .contains_key(&snapshot.entry_file_path)
+            .then_some(snapshot.entry_file_path),
+    };
     let repository_path = Path::new(repo_path);
     let staging_parent = repository_path
         .parent()
@@ -193,7 +204,7 @@ pub(crate) async fn sync_project_documents_to_repo(
         })?;
     }
     replace_repo_working_tree(repository_path, staging.path())?;
-    Ok(materialized_workspace_version)
+    Ok(workspace)
 }
 
 pub(crate) async fn sync_repo_documents_to_project(
